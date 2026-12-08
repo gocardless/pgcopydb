@@ -48,6 +48,9 @@ bool semaphore_cleanup(const char *pidfile);
 bool semaphore_lock(Semaphore *semaphore);
 bool semaphore_unlock(Semaphore *semaphore);
 
+bool semaphore_take(Semaphore *semaphore, int count, bool wait, bool *taken);
+bool semaphore_give(Semaphore *semaphore, int count);
+
 void semaphore_log_lock_function(void *udata, int mode);
 
 #endif /* LOCK_UTILS_H */

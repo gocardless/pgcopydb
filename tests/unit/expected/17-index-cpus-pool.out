@@ -1,0 +1,6 @@
+== pool of 3
+waits: 1, partial: 0, workers: 2 2
+valid indexes: 2
+== pool of 4
+waits: 0, partial: 1, workers: 0 2
+valid indexes: 2

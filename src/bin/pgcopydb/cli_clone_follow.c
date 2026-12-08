@@ -39,7 +39,7 @@
 	"  --large-objects-jobs          Number of concurrent Large Objects jobs to run\n" \
 	"  --split-tables-larger-than    Same-table concurrency size threshold\n" \
 	"  --split-max-parts             Maximum number of jobs for Same-table concurrency \n" \
-	"  --index-cpus                  CPUs for one table's index builds, shared as parallel workers\n" \
+	"  --index-cpus                  CPUs for all index builds at once, shared as parallel workers\n" \
 	"  --index-max-workers-per-build Maximum parallel workers for one index build\n" \
 	"  --maintenance-work-mem        maintenance_work_mem per target process (default 1GB)\n" \
 	"  --estimate-table-sizes        Allow using estimates for relation sizes\n" \

@@ -1957,6 +1957,7 @@ multidb_init_index_entry(MultiDbEntry *entry, CopyDataSpec *parentSpecs,
 	dbSpecs->failFast = parentSpecs->failFast;
 	dbSpecs->resume = parentSpecs->resume;
 	dbSpecs->indexCpus = parentSpecs->indexCpus;
+	dbSpecs->indexCpusPool = parentSpecs->indexCpusPool;
 	dbSpecs->indexMaxWorkersPerBuild = parentSpecs->indexMaxWorkersPerBuild;
 	dbSpecs->targetMaxParallelWorkers = parentSpecs->targetMaxParallelWorkers;
 	dbSpecs->targetMinParallelTableScanBlocks =
@@ -2259,6 +2260,7 @@ multidb_init_entry(MultiDbEntry *entry, CopyDataSpec *parentSpecs,
 	dbSpecs->splitTablesLargerThan = parentSpecs->splitTablesLargerThan;
 	dbSpecs->splitMaxParts = parentSpecs->splitMaxParts;
 	dbSpecs->indexCpus = parentSpecs->indexCpus;
+	dbSpecs->indexCpusPool = parentSpecs->indexCpusPool;
 	dbSpecs->indexMaxWorkersPerBuild = parentSpecs->indexMaxWorkersPerBuild;
 	dbSpecs->targetMaxParallelWorkers = parentSpecs->targetMaxParallelWorkers;
 	dbSpecs->targetMinParallelTableScanBlocks =
@@ -2647,6 +2649,7 @@ multidb_init_db_specs(CopyDataSpec *dbSpecs,
 	dbSpecs->splitTablesLargerThan = parent->splitTablesLargerThan;
 	dbSpecs->splitMaxParts = parent->splitMaxParts;
 	dbSpecs->indexCpus = parent->indexCpus;
+	dbSpecs->indexCpusPool = parent->indexCpusPool;
 	dbSpecs->indexMaxWorkersPerBuild = parent->indexMaxWorkersPerBuild;
 	dbSpecs->targetMaxParallelWorkers = parent->targetMaxParallelWorkers;
 	dbSpecs->targetMinParallelTableScanBlocks =
