@@ -462,6 +462,7 @@ bool copydb_create_index_by_oid(CopyDataSpec *specs, PGSQL *dst, uint32_t indexO
 bool copydb_read_target_max_parallel_workers(CopyDataSpec *specs);
 
 bool copydb_add_table_indexes(CopyDataSpec *specs,
+							  PGSQL *dst,
 							  CopyTableDataSpec *tableSpecs);
 
 bool copydb_index_workers_send_stop(CopyDataSpec *specs);

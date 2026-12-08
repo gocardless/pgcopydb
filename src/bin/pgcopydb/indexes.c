@@ -690,11 +690,13 @@ typedef struct IndexOIDArray
 } IndexOIDArray;
 
 static bool copydb_table_index_workers(CopyDataSpec *specs,
+									   PGSQL *dst,
 									   CopyTableDataSpec *tableSpecs,
 									   IndexOIDArray *indexArray);
 static int copydb_table_max_workers_per_build(CopyDataSpec *specs,
+											  PGSQL *dst,
 											  SourceTable *table);
-static bool copydb_target_table_blocks(CopyDataSpec *specs,
+static bool copydb_target_table_blocks(PGSQL *dst,
 									   SourceTable *table,
 									   int64_t *blocks);
 static int copydb_index_queue_cmp(const void *a, const void *b);
@@ -716,7 +718,9 @@ typedef struct QueueTableIndexesContext
  * to process indexes attached to the given table.
  */
 bool
-copydb_add_table_indexes(CopyDataSpec *specs, CopyTableDataSpec *tableSpecs)
+copydb_add_table_indexes(CopyDataSpec *specs,
+						 PGSQL *dst,
+						 CopyTableDataSpec *tableSpecs)
 {
 	DatabaseCatalog *sourceDB = &(specs->catalogs.source);
 	IndexOIDArray indexArray = { 0, NULL };
@@ -774,7 +778,7 @@ copydb_add_table_indexes(CopyDataSpec *specs, CopyTableDataSpec *tableSpecs)
 		return false;
 	}
 
-	if (!copydb_table_index_workers(specs, tableSpecs, &indexArray))
+	if (!copydb_table_index_workers(specs, dst, tableSpecs, &indexArray))
 	{
 		/* errors have already been logged */
 		free(indexArray.array);
@@ -830,6 +834,7 @@ copydb_add_table_indexes(CopyDataSpec *specs, CopyTableDataSpec *tableSpecs)
  */
 static bool
 copydb_table_index_workers(CopyDataSpec *specs,
+						   PGSQL *dst,
 						   CopyTableDataSpec *tableSpecs,
 						   IndexOIDArray *indexArray)
 {
@@ -882,7 +887,7 @@ copydb_table_index_workers(CopyDataSpec *specs,
 
 	int maxPerBuild =
 		anyEligible && workersFree > 0
-		? copydb_table_max_workers_per_build(specs, tableSpecs->sourceTable)
+		? copydb_table_max_workers_per_build(specs, dst, tableSpecs->sourceTable)
 		: specs->indexMaxWorkersPerBuild;
 
 	index_workers_allocate(eligible, count,
@@ -1043,7 +1048,9 @@ copydb_read_target_max_parallel_workers(CopyDataSpec *specs)
  * min_parallel_table_scan_size is not known, only the option applies.
  */
 static int
-copydb_table_max_workers_per_build(CopyDataSpec *specs, SourceTable *table)
+copydb_table_max_workers_per_build(CopyDataSpec *specs,
+								   PGSQL *dst,
+								   SourceTable *table)
 {
 	int maxPerBuild = specs->indexMaxWorkersPerBuild;
 	int64_t blocks = 0;
@@ -1053,7 +1060,7 @@ copydb_table_max_workers_per_build(CopyDataSpec *specs, SourceTable *table)
 		return maxPerBuild;
 	}
 
-	if (!copydb_target_table_blocks(specs, table, &blocks))
+	if (!copydb_target_table_blocks(dst, table, &blocks))
 	{
 		log_warn("Failed to read the size of %s on the target, its index "
 				 "builds get up to %d parallel workers each",
@@ -1083,15 +1090,14 @@ copydb_table_max_workers_per_build(CopyDataSpec *specs, SourceTable *table)
 
 /*
  * copydb_target_table_blocks reads the size in blocks of the given table on
- * the target. It returns false when the size can not be read, and for a
+ * the target, using the COPY process's target connection. It returns false when the size can not be read, and for a
  * partitioned table, which has no storage of its own.
  */
 static bool
-copydb_target_table_blocks(CopyDataSpec *specs,
+copydb_target_table_blocks(PGSQL *dst,
 						   SourceTable *table,
 						   int64_t *blocks)
 {
-	PGSQL dst = { 0 };
 	SingleValueResultContext context = { { 0 }, PGSQL_RESULT_BIGINT, false };
 
 	char *sql =
@@ -1104,14 +1110,11 @@ copydb_target_table_blocks(CopyDataSpec *specs,
 	const char *paramValues[1] = { table->qname };
 
 	bool success =
-		pgsql_init(&dst, specs->connStrings.target_pguri, PGSQL_CONN_TARGET) &&
-		pgsql_execute_with_params(&dst, sql,
+		pgsql_execute_with_params(dst, sql,
 								  paramCount, paramTypes, paramValues,
 								  &context, &parseSingleValueResult) &&
 		context.parsedOk &&
 		!context.isNull;
-
-	(void) pgsql_finish(&dst);
 
 	if (success)
 	{
