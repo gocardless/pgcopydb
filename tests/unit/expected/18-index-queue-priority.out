@@ -1,0 +1,8 @@
+copy order:
+parent
+items
+child
+index build order:
+parent_slow_idx
+child_big_idx
+items_small_idx

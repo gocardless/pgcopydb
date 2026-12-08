@@ -83,6 +83,7 @@ bool queue_unlink(Queue *queue);
 
 bool queue_send(Queue *queue, QMessage *msg);
 bool queue_receive(Queue *queue, QMessage *msg);
+bool queue_receive_lowest(Queue *queue, QMessage *msg, long maxType);
 
 /* see struct msqid_ds in msgctl(2) */
 typedef struct QueueStats
