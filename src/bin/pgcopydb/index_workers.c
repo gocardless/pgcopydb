@@ -5,28 +5,23 @@
  * Licensed under the PostgreSQL License.
  *
  */
-#include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 
-#include "defaults.h"
 #include "index_workers.h"
-#include "log.h"
 
 
 /*
- * index_workers_allocate shares workersFree parallel workers across the
- * eligible index builds in proportion to their size, at most maxPerBuild each,
- * and writes each build's share to workersOut (0 for builds not eligible).
+ * index_workers_allocate shares workersFree parallel workers equally across
+ * the eligible index builds, at most maxPerBuild each, and writes each build's
+ * share to workersOut (0 for builds not eligible). Workers left after an even
+ * split go one each to the eligible builds in array order.
  *
- * Each pass shares what is left across the builds that are not capped yet:
- * the floor of each proportional share first, then one more worker to the
- * largest remainders. Workers that a cap leaves unused go to the other builds
- * in the next pass. When no eligible build has a known size, they all count
- * as the same size.
+ * Index size plays no part: on a source with bloated indexes it says little
+ * about the cost of building them again on the target.
  */
-bool
-index_workers_allocate(const int64_t *bytes,
-					   const bool *eligible,
+void
+index_workers_allocate(const bool *eligible,
 					   int count,
 					   int workersFree,
 					   int maxPerBuild,
@@ -36,131 +31,78 @@ index_workers_allocate(const int64_t *bytes,
 
 	if (count == 0 || workersFree <= 0 || maxPerBuild <= 0)
 	{
-		return true;
+		return;
 	}
 
-	bool anySize = false;
+	int builds = 0;
 
 	for (int i = 0; i < count; i++)
 	{
-		if (eligible[i] && bytes[i] > 0)
+		if (eligible[i])
 		{
-			anySize = true;
+			++builds;
 		}
 	}
 
-	bool *open = (bool *) calloc(count, sizeof(bool));
-	double *remainder = (double *) calloc(count, sizeof(double));
-
-	if (open == NULL || remainder == NULL)
+	if (builds == 0)
 	{
-		log_error(ALLOCATION_FAILED_ERROR);
-		free(open);
-		free(remainder);
-		return false;
+		return;
+	}
+
+	int share = workersFree / builds;
+	int left = workersFree % builds;
+
+	if (share >= maxPerBuild)
+	{
+		share = maxPerBuild;
+		left = 0;
 	}
 
 	for (int i = 0; i < count; i++)
 	{
-		open[i] = eligible[i] && (!anySize || bytes[i] > 0);
+		if (eligible[i])
+		{
+			workersOut[i] = share + (left > 0 ? 1 : 0);
+
+			if (left > 0)
+			{
+				--left;
+			}
+		}
+	}
+}
+
+
+/*
+ * index_workers_postgres_limit returns how many parallel workers Postgres
+ * gives a CREATE INDEX on a table of the given size in blocks, when
+ * min_parallel_table_scan_size is minScanBlocks and the table has no
+ * parallel_workers storage parameter. It follows compute_parallel_worker():
+ * none below the threshold, then one more each time the table triples past
+ * it. Postgres starts no more than this whatever
+ * max_parallel_maintenance_workers is set to.
+ */
+int
+index_workers_postgres_limit(int64_t blocks, int minScanBlocks)
+{
+	if (blocks < minScanBlocks)
+	{
+		return 0;
 	}
 
-	int remaining = workersFree;
+	int workers = 1;
+	int64_t threshold = minScanBlocks > 1 ? minScanBlocks : 1;
 
-	while (remaining > 0)
+	while (blocks >= threshold * 3)
 	{
-		double weight = 0;
+		++workers;
+		threshold *= 3;
 
-		for (int i = 0; i < count; i++)
-		{
-			if (open[i])
-			{
-				weight += anySize ? (double) bytes[i] : 1.0;
-			}
-		}
-
-		if (weight == 0)
-		{
-			break;
-		}
-
-		int given = 0;
-
-		for (int i = 0; i < count; i++)
-		{
-			remainder[i] = -1;
-
-			if (open[i])
-			{
-				double share =
-					remaining * (anySize ? (double) bytes[i] : 1.0) / weight;
-				int floorShare = (int) share;
-
-				workersOut[i] += floorShare;
-				remainder[i] = share - floorShare;
-				given += floorShare;
-			}
-		}
-
-		/* hand the rest out one by one, largest remainder (then size) first */
-		for (int left = remaining - given; left > 0; left--)
-		{
-			int best = -1;
-
-			for (int i = 0; i < count; i++)
-			{
-				if (remainder[i] < 0)
-				{
-					continue;
-				}
-
-				if (best == -1 ||
-					remainder[i] > remainder[best] ||
-					(remainder[i] == remainder[best] && bytes[i] > bytes[best]))
-				{
-					best = i;
-				}
-			}
-
-			if (best == -1)
-			{
-				break;
-			}
-
-			workersOut[best] += 1;
-			remainder[best] = -1;
-		}
-
-		/* cap the builds over maxPerBuild, and share again what they free */
-		bool capped = false;
-
-		for (int i = 0; i < count; i++)
-		{
-			if (open[i] && workersOut[i] >= maxPerBuild)
-			{
-				capped = capped || workersOut[i] > maxPerBuild;
-				workersOut[i] = maxPerBuild;
-				open[i] = false;
-			}
-		}
-
-		int assigned = 0;
-
-		for (int i = 0; i < count; i++)
-		{
-			assigned += workersOut[i];
-		}
-
-		remaining = workersFree - assigned;
-
-		if (!capped)
+		if (threshold > INT_MAX / 3)
 		{
 			break;
 		}
 	}
 
-	free(open);
-	free(remainder);
-
-	return true;
+	return workers;
 }

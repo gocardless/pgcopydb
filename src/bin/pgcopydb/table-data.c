@@ -1133,7 +1133,7 @@ copydb_copy_data_by_oid(CopyDataSpec *specs, PGSQL *src, PGSQL *dst,
 					}
 				}
 			}
-			else if (!copydb_add_table_indexes(specs, tableSpecs))
+			else if (!copydb_add_table_indexes(specs, dst, tableSpecs))
 			{
 				log_error("Failed to add the indexes for %s, "
 						  "see above for details",

@@ -348,6 +348,7 @@ typedef struct CopyDataSpec
 	int indexCpus;                 /* CPUs for one table's index builds */
 	int indexMaxWorkersPerBuild;
 	int targetMaxParallelWorkers;  /* -1 until read from the target */
+	int targetMinParallelTableScanBlocks; /* -1 unless read from the target */
 	uint64_t maintenanceWorkMem;   /* bytes, per process */
 
 	Queue preDataQueue;         /* for --all-databases Phase I parallel pre-data */
@@ -461,6 +462,7 @@ bool copydb_create_index_by_oid(CopyDataSpec *specs, PGSQL *dst, uint32_t indexO
 bool copydb_read_target_max_parallel_workers(CopyDataSpec *specs);
 
 bool copydb_add_table_indexes(CopyDataSpec *specs,
+							  PGSQL *dst,
 							  CopyTableDataSpec *tableSpecs);
 
 bool copydb_index_workers_send_stop(CopyDataSpec *specs);

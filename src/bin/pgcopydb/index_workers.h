@@ -11,11 +11,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-bool index_workers_allocate(const int64_t *bytes,
-							const bool *eligible,
+void index_workers_allocate(const bool *eligible,
 							int count,
 							int workersFree,
 							int maxPerBuild,
 							int *workersOut);
+
+int index_workers_postgres_limit(int64_t blocks, int minScanBlocks);
 
 #endif /* INDEX_WORKERS_H */

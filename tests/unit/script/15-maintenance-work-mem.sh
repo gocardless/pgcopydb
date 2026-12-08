@@ -40,6 +40,11 @@ SQL
 clone() {
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "DROP DATABASE IF EXISTS ${TMPDB}" > /dev/null 2>&1
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "CREATE DATABASE ${TMPDB}" > /dev/null
+    # A table this small gets one parallel worker per index build from
+    # Postgres at the default min_parallel_table_scan_size; lower it so that
+    # the shares, not the table's size, decide the workers here.
+    psql -q -d "${PGCOPYDB_TARGET_PGURI}" \
+         -c "ALTER DATABASE ${TMPDB} SET min_parallel_table_scan_size = '8kB'" > /dev/null
     dst "create extension if not exists pg_stat_statements" > /dev/null
     dst "select pg_stat_statements_reset()" > /dev/null
     rm -rf "${TMPDIR}"
@@ -69,8 +74,8 @@ builds() {
 
 atleast1() { [ "$1" -gt 0 ] && echo yes || echo no; }
 
-echo "== 64MB, budget 8, cap 2"
-clone --maintenance-work-mem 64MB --index-cpus 8 --index-max-workers-per-build 2
+echo "== 64MB, budget 10, cap 2"
+clone --maintenance-work-mem 64MB --index-cpus 10 --index-max-workers-per-build 2
 echo "builds with 2 workers: $(builds 2), with 1: $(builds 1)"
 echo "set 192 MB: $(mwm '196608 kB'), set 128 MB: $(mwm '131072 kB')"
 echo "set 64 MB: $(atleast1 "$(mwm '65536 kB')"), set 1 GB: $(mwm '1048576 kB')"

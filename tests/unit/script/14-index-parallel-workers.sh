@@ -8,9 +8,10 @@ set -e
 #  - PGCOPYDB_TARGET_PGURI
 #
 # With --index-cpus, a table's non-partial index builds share the CPUs left
-# after one per build as parallel workers, weighted by index size and capped
-# by --index-max-workers-per-build and the target's max_parallel_workers.
-# The builds with workers are queued first. Each build sets
+# after one per build equally as parallel workers, capped by
+# --index-max-workers-per-build and the target's max_parallel_workers. Index
+# size plays no part: it includes bloat, which a rebuild does not have. The
+# builds with workers are queued first. Each build sets
 # max_parallel_maintenance_workers, or resets it when it gets no workers.
 
 TMPDB="pgcopydb_ipw"
@@ -41,6 +42,11 @@ SQL
 clone() {
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "DROP DATABASE IF EXISTS ${TMPDB}" > /dev/null 2>&1
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "CREATE DATABASE ${TMPDB}" > /dev/null
+    # A table this small gets one parallel worker per index build from
+    # Postgres at the default min_parallel_table_scan_size; lower it so that
+    # the shares, not the table's size, decide the workers here.
+    psql -q -d "${PGCOPYDB_TARGET_PGURI}" \
+         -c "ALTER DATABASE ${TMPDB} SET min_parallel_table_scan_size = '8kB'" > /dev/null
     dst "create extension if not exists pg_stat_statements" > /dev/null
     dst "select pg_stat_statements_reset()" > /dev/null
     rm -rf "${TMPDIR}"
@@ -65,6 +71,9 @@ total() { workers | awk '{ s += $2 } END { print s + 0 }'; }
 max() { workers | awk '$2 > m { m = $2 } END { print m + 0 }'; }
 of() { workers | awk -v i="$1" '$1 == i { print $2 }'; }
 
+# shares: each build's workers, most first
+shares() { workers | awk '{ print $2 }' | sort -rn | tr '\n' ' ' | sed 's/ $//'; }
+
 # ordered: no build with workers comes after a build without
 ordered() {
     workers | awk '$2 == 0 { z = 1 } $2 > 0 && z { bad = 1 } END { print bad ? "no" : "yes" }'
@@ -84,10 +93,15 @@ valid() {
 echo "== budget 8, cap 2"
 clone --index-cpus 8 --index-max-workers-per-build 2
 echo "builds: $(workers | wc -l), total: $(total), max: $(max)"
-echo "largest: $(of parent_a_idx), partial: $(of parent_c_partial_idx)"
+echo "shares: $(shares), partial: $(of parent_c_partial_idx)"
 echo "workers first: $(ordered)"
 echo "set: $(statements SET), reset: $(statements RESET)"
 valid
+
+echo "== budget 13, cap 8"
+clone --index-cpus 13 --index-max-workers-per-build 8
+echo "shares: $(shares), partial: $(of parent_c_partial_idx)"
+echo "workers first: $(ordered)"
 
 echo "== budget at the build count"
 clone --index-cpus 5
@@ -106,7 +120,7 @@ tgt "select pg_reload_conf()" > /dev/null
 clone --index-cpus 8 --index-max-workers-per-build 2
 tgt "alter system reset max_parallel_workers" > /dev/null
 tgt "select pg_reload_conf()" > /dev/null
-echo "total: $(total), largest: $(of parent_a_idx)"
+echo "total: $(total), max: $(max)"
 
 psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "DROP DATABASE ${TMPDB}" > /dev/null
 psql -q -d "${PGCOPYDB_SOURCE_PGURI}" -c "DROP DATABASE ${TMPDB}" > /dev/null
