@@ -651,6 +651,12 @@ copydb_init_specs(CopyDataSpec *specs,
 			log_error("Failed to create the INDEX process queue");
 			return false;
 		}
+
+		if (!copydb_create_index_cpus_pool(specs))
+		{
+			/* errors have already been logged */
+			return false;
+		}
 	}
 
 	/* we only respect the --skip-blobs option in pgcopydb clone command */

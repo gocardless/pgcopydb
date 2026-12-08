@@ -689,6 +689,11 @@ typedef struct IndexOIDArray
 	IndexQueueEntry *array;     /* malloc'ed area */
 } IndexOIDArray;
 
+static bool copydb_index_cpus_take(CopyDataSpec *specs,
+								   const char *indexQname,
+								   int requested,
+								   int *granted);
+static bool copydb_index_cpus_give(CopyDataSpec *specs, int granted);
 static bool copydb_table_index_workers(CopyDataSpec *specs,
 									   PGSQL *dst,
 									   CopyTableDataSpec *tableSpecs,
@@ -830,7 +835,9 @@ copydb_add_table_indexes(CopyDataSpec *specs,
  * workers, capped by the target's max_parallel_workers and by what Postgres
  * starts for the table (copydb_table_max_workers_per_build), then orders the
  * array so that the builds with workers are queued first: they start together
- * and share their scan of the table.
+ * and share their scan of the table. These are requests: when other tables'
+ * builds hold part of --index-cpus, a build gets only what is free
+ * (copydb_index_cpus_take).
  */
 static bool
 copydb_table_index_workers(CopyDataSpec *specs,
@@ -948,6 +955,130 @@ copydb_set_index_build_workers(CopyDataSpec *specs, PGSQL *dst, int workers)
 			(unsigned long long) (mwm / 1024));
 
 	return pgsql_execute(dst, sql);
+}
+
+
+/*
+ * copydb_create_index_cpus_pool creates the semaphore that holds --index-cpus
+ * for the whole run. Every index build takes one CPU from it for itself and
+ * then as many of its parallel workers as are free, so the processes that
+ * sort at once, and the memory they use, stay within --index-cpus however
+ * many tables build their indexes at the same time.
+ */
+bool
+copydb_create_index_cpus_pool(CopyDataSpec *specs)
+{
+	if (specs->indexCpus <= 0)
+	{
+		return true;
+	}
+
+	if (specs->indexJobs > specs->indexCpus)
+	{
+		log_warn("--index-jobs %d is more than --index-cpus %d: "
+				 "at most %d indexes are built at once",
+				 specs->indexJobs, specs->indexCpus, specs->indexCpus);
+	}
+
+	specs->indexCpusPool.initValue = specs->indexCpus;
+
+	if (!semaphore_create(&(specs->indexCpusPool)))
+	{
+		log_error("Failed to create the --index-cpus semaphore");
+		return false;
+	}
+
+	return true;
+}
+
+
+/*
+ * copydb_index_cpus_take takes one CPU from the --index-cpus pool for an
+ * index build, waiting for one when there is none, then up to requested more
+ * for its parallel workers, as many as are free. It sets *granted to the
+ * number of parallel workers taken.
+ */
+static bool
+copydb_index_cpus_take(CopyDataSpec *specs,
+					   const char *indexQname,
+					   int requested,
+					   int *granted)
+{
+	Semaphore *pool = &(specs->indexCpusPool);
+
+	*granted = requested;
+
+	if (pool->semId == 0)
+	{
+		return true;
+	}
+
+	bool taken = false;
+
+	if (!semaphore_take(pool, 1, false, &taken))
+	{
+		/* errors have already been logged */
+		return false;
+	}
+
+	if (!taken)
+	{
+		log_notice("Waiting for a CPU from --index-cpus to build %s",
+				   indexQname);
+
+		if (!semaphore_take(pool, 1, true, &taken))
+		{
+			/* errors have already been logged */
+			return false;
+		}
+
+		if (!taken)
+		{
+			log_error("Interrupted while waiting for a CPU to build %s",
+					  indexQname);
+			return false;
+		}
+	}
+
+	for (*granted = requested; *granted > 0; --(*granted))
+	{
+		if (!semaphore_take(pool, *granted, false, &taken))
+		{
+			(void) semaphore_give(pool, 1);
+			return false;
+		}
+
+		if (taken)
+		{
+			break;
+		}
+	}
+
+	if (*granted < requested)
+	{
+		log_notice("%s gets %d of its %d parallel workers: "
+				   "other index builds hold the rest of --index-cpus",
+				   indexQname, *granted, requested);
+	}
+
+	return true;
+}
+
+
+/*
+ * copydb_index_cpus_give gives back what copydb_index_cpus_take took.
+ */
+static bool
+copydb_index_cpus_give(CopyDataSpec *specs, int granted)
+{
+	Semaphore *pool = &(specs->indexCpusPool);
+
+	if (pool->semId == 0)
+	{
+		return true;
+	}
+
+	return semaphore_give(pool, granted + 1);
 }
 
 
@@ -1371,6 +1502,15 @@ copydb_create_index(CopyDataSpec *specs,
 			return false;
 		}
 
+		int requested = workers;
+
+		if (!copydb_index_cpus_take(specs, index->indexQname,
+									requested, &workers))
+		{
+			/* errors have already been logged */
+			return false;
+		}
+
 		char mwmPretty[NAMEDATALEN] = { 0 };
 
 		(void) pretty_print_bytes(mwmPretty, sizeof(mwmPretty),
@@ -1389,13 +1529,10 @@ copydb_create_index(CopyDataSpec *specs,
 					   indexSummary->command, workers, mwmPretty);
 		}
 
-		if (!copydb_set_index_build_workers(specs, dst, workers))
-		{
-			/* errors have already been logged */
-			return false;
-		}
+		bool built = copydb_set_index_build_workers(specs, dst, workers) &&
+					 pgsql_execute(dst, indexSummary->command);
 
-		if (!pgsql_execute(dst, indexSummary->command))
+		if (!copydb_index_cpus_give(specs, workers) || !built)
 		{
 			/* errors have already been logged */
 			return false;

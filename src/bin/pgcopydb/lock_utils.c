@@ -3,6 +3,7 @@
  *   Implementations of utility functions for inter-process locking
  */
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -442,6 +443,81 @@ semaphore_lock(Semaphore *semaphore)
 	/* always maintain the depth, even for non-reentrant semaphores */
 	++semaphore->depth;
 	semaphore->lockedBy = semaphore_current_pid();
+
+	return true;
+}
+
+
+/*
+ * semaphore_take decrements a counting semaphore by count. With wait, it
+ * blocks until the semaphore has count to give, and sets *taken to false only
+ * when the process is asked to stop while it waits. Without wait, it sets
+ * *taken to false at once when the semaphore holds less than count.
+ *
+ * SEM_UNDO gives the count back when the process exits without calling
+ * semaphore_give, so a crashed process does not keep it.
+ */
+bool
+semaphore_take(Semaphore *semaphore, int count, bool wait, bool *taken)
+{
+	*taken = false;
+
+	struct sembuf sops = {
+		.sem_num = semaphore->semIndex,
+		.sem_op = -count,
+		.sem_flg = SEM_UNDO | (wait ? 0 : IPC_NOWAIT)
+	};
+
+	for (;;)
+	{
+		if (semop(semaphore->semId, &sops, 1) == 0)
+		{
+			*taken = true;
+			return true;
+		}
+
+		if (errno == EAGAIN)
+		{
+			return true;
+		}
+
+		if (errno != EINTR)
+		{
+			log_error("Failed to take %d from semaphore %d: %m",
+					  count, semaphore->semId);
+			return false;
+		}
+
+		if (asked_to_stop || asked_to_stop_fast || asked_to_quit)
+		{
+			return true;
+		}
+	}
+}
+
+
+/*
+ * semaphore_give increments a counting semaphore by count, giving back what
+ * semaphore_take took.
+ */
+bool
+semaphore_give(Semaphore *semaphore, int count)
+{
+	struct sembuf sops = {
+		.sem_num = semaphore->semIndex,
+		.sem_op = count,
+		.sem_flg = SEM_UNDO
+	};
+
+	while (semop(semaphore->semId, &sops, 1) < 0)
+	{
+		if (errno != EINTR)
+		{
+			log_error("Failed to give %d back to semaphore %d: %m",
+					  count, semaphore->semId);
+			return false;
+		}
+	}
 
 	return true;
 }
