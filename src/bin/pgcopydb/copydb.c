@@ -566,6 +566,7 @@ copydb_init_specs(CopyDataSpec *specs,
 		.indexCpus = options->indexCpus,
 		.indexMaxWorkersPerBuild = options->indexMaxWorkersPerBuild,
 		.targetMaxParallelWorkers = -1,
+		.targetMinParallelTableScanBlocks = -1,
 		.maintenanceWorkMem = options->maintenanceWorkMem,
 
 		.preDataQueue = { NULL, -1 },

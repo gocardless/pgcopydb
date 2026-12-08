@@ -348,6 +348,7 @@ typedef struct CopyDataSpec
 	int indexCpus;                 /* CPUs for one table's index builds */
 	int indexMaxWorkersPerBuild;
 	int targetMaxParallelWorkers;  /* -1 until read from the target */
+	int targetMinParallelTableScanBlocks; /* -1 unless read from the target */
 	uint64_t maintenanceWorkMem;   /* bytes, per process */
 
 	Queue preDataQueue;         /* for --all-databases Phase I parallel pre-data */

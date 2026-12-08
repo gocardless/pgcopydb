@@ -5,6 +5,7 @@
  * Licensed under the PostgreSQL License.
  *
  */
+#include <limits.h>
 #include <string.h>
 
 #include "index_workers.h"
@@ -69,4 +70,39 @@ index_workers_allocate(const bool *eligible,
 			}
 		}
 	}
+}
+
+
+/*
+ * index_workers_postgres_limit returns how many parallel workers Postgres
+ * gives a CREATE INDEX on a table of the given size in blocks, when
+ * min_parallel_table_scan_size is minScanBlocks and the table has no
+ * parallel_workers storage parameter. It follows compute_parallel_worker():
+ * none below the threshold, then one more each time the table triples past
+ * it. Postgres starts no more than this whatever
+ * max_parallel_maintenance_workers is set to.
+ */
+int
+index_workers_postgres_limit(int64_t blocks, int minScanBlocks)
+{
+	if (blocks < minScanBlocks)
+	{
+		return 0;
+	}
+
+	int workers = 1;
+	int64_t threshold = minScanBlocks > 1 ? minScanBlocks : 1;
+
+	while (blocks >= threshold * 3)
+	{
+		++workers;
+		threshold *= 3;
+
+		if (threshold > INT_MAX / 3)
+		{
+			break;
+		}
+	}
+
+	return workers;
 }

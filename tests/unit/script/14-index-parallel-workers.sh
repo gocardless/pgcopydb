@@ -42,6 +42,11 @@ SQL
 clone() {
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "DROP DATABASE IF EXISTS ${TMPDB}" > /dev/null 2>&1
     psql -q -d "${PGCOPYDB_TARGET_PGURI}" -c "CREATE DATABASE ${TMPDB}" > /dev/null
+    # A table this small gets one parallel worker per index build from
+    # Postgres at the default min_parallel_table_scan_size; lower it so that
+    # the shares, not the table's size, decide the workers here.
+    psql -q -d "${PGCOPYDB_TARGET_PGURI}" \
+         -c "ALTER DATABASE ${TMPDB} SET min_parallel_table_scan_size = '8kB'" > /dev/null
     dst "create extension if not exists pg_stat_statements" > /dev/null
     dst "select pg_stat_statements_reset()" > /dev/null
     rm -rf "${TMPDIR}"

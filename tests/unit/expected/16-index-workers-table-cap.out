@@ -1,0 +1,15 @@
+== threshold 8kB
+cap matches Postgres: yes
+cap above 1: yes
+workers at the cap: yes
+== default threshold
+cap matches Postgres: yes
+parent: 1 1 1
+== threshold above the table
+cap: 0, parent: 0 0 0
+== partitioned
+measurements cap: none
+size warnings: 0
+valid indexes: 5 of 5
+== without --index-cpus
+cap: none, parent: 0 0 0
