@@ -678,7 +678,6 @@ copydb_table_indexes_are_done(CopyDataSpec *specs,
 typedef struct IndexQueueEntry
 {
 	uint32_t oid;
-	int64_t bytes;
 	bool builds;                /* copydb_create_index runs CREATE INDEX */
 	bool eligible;              /* may get parallel workers */
 	int workers;
@@ -817,8 +816,9 @@ copydb_add_table_indexes(CopyDataSpec *specs, CopyTableDataSpec *tableSpecs)
 
 /*
  * copydb_table_index_workers shares --index-cpus, less one CPU per index
- * build, across the table's non-partial index builds as parallel workers,
- * capped by the target's max_parallel_workers, then orders the array so that
+ * build, equally across the table's non-partial index builds as parallel
+ * workers, capped by the target's max_parallel_workers, then orders the array
+ * so that
  * the builds with workers are queued first: they start together and share
  * their scan of the table.
  */
@@ -850,14 +850,12 @@ copydb_table_index_workers(CopyDataSpec *specs, IndexOIDArray *indexArray)
 		workersFree = specs->targetMaxParallelWorkers;
 	}
 
-	int64_t *bytes = (int64_t *) calloc(count, sizeof(int64_t));
 	bool *eligible = (bool *) calloc(count, sizeof(bool));
 	int *workers = (int *) calloc(count, sizeof(int));
 
-	if (bytes == NULL || eligible == NULL || workers == NULL)
+	if (eligible == NULL || workers == NULL)
 	{
 		log_error(ALLOCATION_FAILED_ERROR);
-		free(bytes);
 		free(eligible);
 		free(workers);
 		return false;
@@ -865,31 +863,26 @@ copydb_table_index_workers(CopyDataSpec *specs, IndexOIDArray *indexArray)
 
 	for (int i = 0; i < count; i++)
 	{
-		bytes[i] = indexArray->array[i].bytes;
 		eligible[i] = indexArray->array[i].eligible;
 	}
 
-	bool success = index_workers_allocate(bytes, eligible, count,
-										  workersFree,
-										  specs->indexMaxWorkersPerBuild,
-										  workers);
+	index_workers_allocate(eligible, count,
+						   workersFree,
+						   specs->indexMaxWorkersPerBuild,
+						   workers);
 
-	for (int i = 0; success && i < count; i++)
+	for (int i = 0; i < count; i++)
 	{
 		indexArray->array[i].workers = workers[i];
 	}
 
-	free(bytes);
 	free(eligible);
 	free(workers);
 
-	if (success)
-	{
-		qsort(indexArray->array, count, sizeof(IndexQueueEntry),
-			  copydb_index_queue_cmp);
-	}
+	qsort(indexArray->array, count, sizeof(IndexQueueEntry),
+		  copydb_index_queue_cmp);
 
-	return success;
+	return true;
 }
 
 
@@ -1000,8 +993,8 @@ copydb_read_target_max_parallel_workers(CopyDataSpec *specs)
 
 
 /*
- * copydb_index_queue_cmp orders index builds by parallel workers, then size,
- * both descending.
+ * copydb_index_queue_cmp orders index builds by parallel workers, descending,
+ * then by OID.
  */
 static int
 copydb_index_queue_cmp(const void *a, const void *b)
@@ -1014,9 +1007,9 @@ copydb_index_queue_cmp(const void *a, const void *b)
 		return y->workers - x->workers;
 	}
 
-	if (x->bytes != y->bytes)
+	if (x->oid != y->oid)
 	{
-		return y->bytes > x->bytes ? 1 : -1;
+		return x->oid < y->oid ? -1 : 1;
 	}
 
 	return 0;
@@ -1042,10 +1035,10 @@ copydb_add_table_indexes_hook(void *ctx, SourceIndex *index)
 	/*
 	 * An index of unknown size comes from a catalog written by an older
 	 * pgcopydb, which did not record partial indexes either: no workers.
+	 * The size itself is not used.
 	 */
 	indexArray->array[(indexArray->count)++] = (IndexQueueEntry) {
 		.oid = index->indexOid,
-		.bytes = index->indexBytes,
 		.builds = builds,
 		.eligible = builds && !index->isPartial && index->indexBytes >= 0,
 		.workers = 0
