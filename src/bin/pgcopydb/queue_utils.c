@@ -19,6 +19,9 @@
 #include "signals.h"
 
 
+static bool queue_receive_type(Queue *queue, QMessage *msg, long msgtyp);
+
+
 /*
  * queue_create creates a new message queue.
  */
@@ -120,10 +123,35 @@ queue_send(Queue *queue, QMessage *msg)
 
 
 /*
- * queue_receive receives a message from the queue.
+ * queue_receive receives a message from the queue, in the order they were
+ * sent.
  */
 bool
 queue_receive(Queue *queue, QMessage *msg)
+{
+	return queue_receive_type(queue, msg, 0);
+}
+
+
+/*
+ * queue_receive_lowest receives the message with the lowest type, at most
+ * maxType, and of those the first sent: msgrcv(2) with a negative type. A
+ * queue whose message types encode a priority is then received in priority
+ * order.
+ */
+bool
+queue_receive_lowest(Queue *queue, QMessage *msg, long maxType)
+{
+	return queue_receive_type(queue, msg, -maxType);
+}
+
+
+/*
+ * queue_receive_type receives a message from the queue, choosing it by type
+ * as msgrcv(2) does.
+ */
+static bool
+queue_receive_type(Queue *queue, QMessage *msg, long msgtyp)
 {
 	int errStatus;
 	bool firstLoop = true;
@@ -143,7 +171,7 @@ queue_receive(Queue *queue, QMessage *msg)
 			pg_usleep(10 * 1000); /* 10 ms */
 		}
 
-		errStatus = msgrcv(queue->qId, msg, sizeof(msg->data), 0, IPC_NOWAIT);
+		errStatus = msgrcv(queue->qId, msg, sizeof(msg->data), msgtyp, IPC_NOWAIT);
 	} while (errStatus < 0 && (errno == EINTR || errno == ENOMSG));
 
 	if (errStatus < 0)

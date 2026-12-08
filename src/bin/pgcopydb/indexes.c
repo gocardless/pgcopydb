@@ -27,6 +27,15 @@ static bool copydb_add_table_indexes_hook(void *context, SourceIndex *index);
 static bool copydb_collect_constraint_oids_hook(void *context,
 												SourceIndex *index);
 static bool copydb_copy_all_indexes_hook(void *ctx, SourceIndex *index);
+static long copydb_index_queue_type(int64_t indexBytes);
+
+/*
+ * The CREATE INDEX queue is a priority queue: the workers receive the message
+ * with the lowest type first, and an index's type is lower the bigger the
+ * index is on the source (copydb_index_queue_type). The STOP messages have
+ * the highest type, so the workers receive them after every index.
+ */
+#define INDEX_QUEUE_STOP (1L << 30)
 
 
 /*
@@ -326,7 +335,8 @@ copydb_index_worker(CopyDataSpec *specs)
 	while (!stop)
 	{
 		QMessage mesg = { 0 };
-		bool recv_ok = queue_receive(&(specs->indexQueue), &mesg);
+		bool recv_ok = queue_receive_lowest(&(specs->indexQueue), &mesg,
+											INDEX_QUEUE_STOP);
 
 		if (asked_to_stop || asked_to_stop_fast || asked_to_quit)
 		{
@@ -343,6 +353,14 @@ copydb_index_worker(CopyDataSpec *specs)
 			(void) multidb_index_context_close_all(&idxCtx);
 			return false;
 		}
+
+		/*
+		 * Every type up to INDEX_QUEUE_STOP is an index, its priority
+		 * encoded in the type: see copydb_index_queue_type.
+		 */
+		mesg.type = mesg.type == INDEX_QUEUE_STOP
+					? QMSG_TYPE_STOP
+					: QMSG_TYPE_INDEXOID;
 
 		switch (mesg.type)
 		{
@@ -680,6 +698,7 @@ typedef struct IndexQueueEntry
 	uint32_t oid;
 	bool builds;                /* copydb_create_index runs CREATE INDEX */
 	bool eligible;              /* may get parallel workers */
+	int64_t bytes;              /* source index size, -1 when unknown */
 	int workers;
 } IndexQueueEntry;
 
@@ -704,7 +723,6 @@ static int copydb_table_max_workers_per_build(CopyDataSpec *specs,
 static bool copydb_target_table_blocks(PGSQL *dst,
 									   SourceTable *table,
 									   int64_t *blocks);
-static int copydb_index_queue_cmp(const void *a, const void *b);
 static bool copydb_set_index_build_workers(CopyDataSpec *specs,
 										   PGSQL *dst,
 										   int workers);
@@ -798,7 +816,7 @@ copydb_add_table_indexes(CopyDataSpec *specs,
 	for (int i = 0; i < indexArray.count; i++)
 	{
 		QMessage mesg = {
-			.type = QMSG_TYPE_INDEXOID,
+			.type = copydb_index_queue_type(indexArray.array[i].bytes),
 			.data.ix.oid = indexArray.array[i].oid,
 			.data.ix.workers = indexArray.array[i].workers
 		};
@@ -833,11 +851,9 @@ copydb_add_table_indexes(CopyDataSpec *specs,
  * copydb_table_index_workers shares --index-cpus, less one CPU per index
  * build, equally across the table's non-partial index builds as parallel
  * workers, capped by the target's max_parallel_workers and by what Postgres
- * starts for the table (copydb_table_max_workers_per_build), then orders the
- * array so that the builds with workers are queued first: they start together
- * and share their scan of the table. These are requests: when other tables'
- * builds hold part of --index-cpus, a build gets only what is free
- * (copydb_index_cpus_take).
+ * starts for the table (copydb_table_max_workers_per_build). These are
+ * requests: when other tables' builds hold part of --index-cpus, a build gets
+ * only what is free (copydb_index_cpus_take).
  */
 static bool
 copydb_table_index_workers(CopyDataSpec *specs,
@@ -909,9 +925,6 @@ copydb_table_index_workers(CopyDataSpec *specs,
 
 	free(eligible);
 	free(workers);
-
-	qsort(indexArray->array, count, sizeof(IndexQueueEntry),
-		  copydb_index_queue_cmp);
 
 	return true;
 }
@@ -1257,26 +1270,26 @@ copydb_target_table_blocks(PGSQL *dst,
 
 
 /*
- * copydb_index_queue_cmp orders index builds by parallel workers, descending,
- * then by OID.
+ * copydb_index_queue_type returns the CREATE INDEX queue message type of an
+ * index: INDEX_QUEUE_STOP less one less its source size in MB, so that the
+ * workers build the biggest index waiting first, whichever table it is on.
+ * A big index is a long build, and starting the long builds last makes the
+ * last of them finish long after the others. Indexes of the same size, in
+ * MB, are built in the order they were queued. An index of unknown size
+ * comes from a catalog written by an older pgcopydb: it gets the lowest
+ * priority, and such indexes are built in the order they were queued.
  */
-static int
-copydb_index_queue_cmp(const void *a, const void *b)
+static long
+copydb_index_queue_type(int64_t indexBytes)
 {
-	const IndexQueueEntry *x = (const IndexQueueEntry *) a;
-	const IndexQueueEntry *y = (const IndexQueueEntry *) b;
+	int64_t mb = indexBytes > 0 ? indexBytes / (1024 * 1024) : 0;
 
-	if (x->workers != y->workers)
+	if (mb > INDEX_QUEUE_STOP - 2)
 	{
-		return y->workers - x->workers;
+		mb = INDEX_QUEUE_STOP - 2;
 	}
 
-	if (x->oid != y->oid)
-	{
-		return x->oid < y->oid ? -1 : 1;
-	}
-
-	return 0;
+	return INDEX_QUEUE_STOP - 1 - (long) mb;
 }
 
 
@@ -1305,6 +1318,7 @@ copydb_add_table_indexes_hook(void *ctx, SourceIndex *index)
 		.oid = index->indexOid,
 		.builds = builds,
 		.eligible = builds && !index->isPartial && index->indexBytes >= 0,
+		.bytes = index->indexBytes,
 		.workers = 0
 	};
 
@@ -1324,7 +1338,7 @@ copydb_index_workers_send_stop(CopyDataSpec *specs)
 {
 	for (int i = 0; i < specs->indexJobs; i++)
 	{
-		QMessage stop = { .type = QMSG_TYPE_STOP, .data.oid = 0 };
+		QMessage stop = { .type = INDEX_QUEUE_STOP, .data.oid = 0 };
 
 		log_debug("Send STOP message to CREATE INDEX queue %d",
 				  specs->indexQueue.qId);
@@ -1421,7 +1435,7 @@ copydb_copy_all_indexes_hook(void *ctx, SourceIndex *index)
 	CopyDataSpec *specs = (CopyDataSpec *) ctx;
 
 	QMessage mesg = {
-		.type = QMSG_TYPE_INDEXOID,
+		.type = copydb_index_queue_type(index->indexBytes),
 		.data.ix.oid = index->indexOid,
 		.data.ix.workers = 0
 	};
