@@ -2379,6 +2379,20 @@ pgsql_sync_pipeline(PGSQL *pgsql)
 			if (res == NULL)
 			{
 				/*
+				 * A lost connection is never busy and has no more results, so
+				 * waiting for the Sync would spin here forever. libpq can lose
+				 * the server's last error with the connection: when one read
+				 * returns it and the next finds the socket closed, the unparsed
+				 * message is dropped.
+				 */
+				if (PQstatus(conn) == CONNECTION_BAD)
+				{
+					(void) pgcopy_log_error(pgsql, NULL,
+											"Lost the connection during pipeline sync");
+					return false;
+				}
+
+				/*
 				 * NULL represents a end of result for a single query, but we are
 				 * in pipeline mode and we can have multiple results.
 				 *

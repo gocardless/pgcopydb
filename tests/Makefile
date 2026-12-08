@@ -9,7 +9,7 @@ all: pagila pagila-multi-steps blobs unit filtering extensions \
 	 partitioned-target all-databases target-resume-recovery \
 	 cdc-wal2json cdc-test-decoding cdc-endpos-mid-txn cdc-low-level \
 	 cdc-replica-identity-index cdc-partitioned-target cdc-matview \
-	 cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-origin-abort defer-validate-fks \
+	 cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-origin-abort cdc-apply-connection-lost defer-validate-fks \
 	 follow-defer-validate-fks resume-after-failure follow-catalog-lock-race \
 	 cdc-pgoutput cdc-filtering-pgoutput \
 	 follow-wal2json follow-9.6 follow-data-only \
@@ -98,6 +98,9 @@ cdc-copy-multi-insert: build
 	$(MAKE) -C $@
 
 cdc-origin-abort: build
+	$(MAKE) -C $@
+
+cdc-apply-connection-lost: build
 	$(MAKE) -C $@
 
 defer-validate-fks: build
@@ -208,7 +211,7 @@ clean-images:
 .PHONY: toc-coverage
 .PHONY: all-databases three-databases
 .PHONY: cdc-wal2json cdc-test-decoding cdc-endpos-mid-txn cdc-low-level cdc-replica-identity-index cdc-partitioned-target
-.PHONY: cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-origin-abort
+.PHONY: cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-origin-abort cdc-apply-connection-lost
 .PHONY: defer-validate-fks follow-defer-validate-fks resume-after-failure follow-catalog-lock-race
 .PHONY: cdc-pgoutput cdc-filtering-pgoutput follow-pgoutput follow-filtering
 .PHONY: follow-wal2json follow-9.6 split-table-resume orphaned-target-backend orphaned-target-ddl cdc-receive-status-interval cdc-receive-reconnect-dying-source cdc-receive-drain-error cdc-keepalive-open-txn
