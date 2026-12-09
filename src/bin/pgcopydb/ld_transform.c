@@ -36,6 +36,9 @@
 #include "pg_utils.h"
 #include "pgsql.h"
 #include "schema.h"
+
+/* most rows in one multi-column DELETE ... WHERE (k1, k2) IN (...) */
+#define DELETE_ROW_IN_MAX_ROWS 1000
 #include "signals.h"
 #include "string_utils.h"
 #include "summary.h"
@@ -1987,6 +1990,19 @@ canCoalesceLogicalTransactionStatement(LogicalTransaction *txn,
 
 		/* Parameter count limit: same reasoning as INSERT */
 		if (((lastValuesArray->count + 1) * colCount) > PQ_QUERY_PARAM_MAX_LIMIT)
+		{
+			return false;
+		}
+
+		/*
+		 * The server parses (k1, k2) IN ((...), ...) into a chain of binary
+		 * ORs one level deep per row, and with the default max_stack_depth of
+		 * 2MB a few thousand rows is enough to fail with "stack depth limit
+		 * exceeded".  A single-column IN list becomes one = ANY(array) and
+		 * needs no such cap.
+		 */
+		if (colCount > 1 &&
+			lastValuesArray->count >= DELETE_ROW_IN_MAX_ROWS)
 		{
 			return false;
 		}
