@@ -150,6 +150,7 @@ jobs:
           - cdc-file-rotation-live
           - cdc-concurrent-backlog
           - cdc-copy-multi-insert
+          - cdc-delete-batch-composite
           - cdc-origin-abort
           - cdc-apply-connection-lost
           - defer-validate-fks
@@ -202,6 +203,8 @@ jobs:
           - TEST: follow-ddl-message-stall
             PGVERSION: 16
           - TEST: cdc-copy-multi-insert
+            PGVERSION: 16
+          - TEST: cdc-delete-batch-composite
             PGVERSION: 16
           - TEST: follow-restart
             PGVERSION: 16

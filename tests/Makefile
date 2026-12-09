@@ -9,7 +9,7 @@ all: pagila pagila-multi-steps blobs unit filtering extensions \
 	 partitioned-target all-databases target-resume-recovery \
 	 cdc-wal2json cdc-test-decoding cdc-endpos-mid-txn cdc-low-level \
 	 cdc-replica-identity-index cdc-partitioned-target cdc-matview \
-	 cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-origin-abort cdc-apply-connection-lost defer-validate-fks \
+	 cdc-endpos-in-multi-wal-txn cdc-file-rotation cdc-file-rotation-live cdc-concurrent-backlog cdc-copy-multi-insert cdc-delete-batch-composite cdc-origin-abort cdc-apply-connection-lost defer-validate-fks \
 	 follow-defer-validate-fks resume-after-failure follow-catalog-lock-race \
 	 cdc-pgoutput cdc-filtering-pgoutput \
 	 follow-wal2json follow-9.6 follow-data-only \
@@ -95,6 +95,9 @@ cdc-concurrent-backlog: build
 	$(MAKE) -C $@
 
 cdc-copy-multi-insert: build
+	$(MAKE) -C $@
+
+cdc-delete-batch-composite: build
 	$(MAKE) -C $@
 
 cdc-origin-abort: build
