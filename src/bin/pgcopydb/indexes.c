@@ -849,9 +849,9 @@ copydb_add_table_indexes(CopyDataSpec *specs,
 
 /*
  * copydb_table_index_workers shares --index-cpus, less one CPU per index
- * build, equally across the table's non-partial index builds as parallel
- * workers, capped by the target's max_parallel_workers and by what Postgres
- * starts for the table (copydb_table_max_workers_per_build). These are
+ * build, equally across the table's index builds as parallel workers, capped
+ * by the target's max_parallel_workers and by what Postgres starts for the
+ * table (copydb_table_max_workers_per_build). These are
  * requests: when other tables' builds hold part of --index-cpus, a build gets
  * only what is free (copydb_index_cpus_take).
  */
@@ -1310,14 +1310,15 @@ copydb_add_table_indexes_hook(void *ctx, SourceIndex *index)
 		index->constraintOid == 0 || index->isPrimary || index->isUnique;
 
 	/*
+	 * A partial index gets workers too: its build scans the whole table, and
+	 * a predicate that matches most rows sorts as much as a full index does.
 	 * An index of unknown size comes from a catalog written by an older
-	 * pgcopydb, which did not record partial indexes either: no workers.
-	 * The size itself is not used.
+	 * pgcopydb: no workers.
 	 */
 	indexArray->array[(indexArray->count)++] = (IndexQueueEntry) {
 		.oid = index->indexOid,
 		.builds = builds,
-		.eligible = builds && !index->isPartial && index->indexBytes >= 0,
+		.eligible = builds && index->indexBytes >= 0,
 		.bytes = index->indexBytes,
 		.workers = 0
 	};

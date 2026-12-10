@@ -5,7 +5,7 @@ workers first: yes
 set: 3, reset: 2
 rows: 200000, valid indexes: 5
 == budget 13, cap 8
-shares: 2 2 2 2 0, partial: 0
+shares: 2 2 2 1 1, partial: 1
 workers first: yes
 == budget at the build count
 builds: 5, total: 0
