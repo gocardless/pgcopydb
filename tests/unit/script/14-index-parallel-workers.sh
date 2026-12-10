@@ -7,8 +7,8 @@ set -e
 #  - PGCOPYDB_SOURCE_PGURI
 #  - PGCOPYDB_TARGET_PGURI
 #
-# With --index-cpus, a table's non-partial index builds share the CPUs left
-# after one per build equally as parallel workers, capped by
+# With --index-cpus, a table's index builds, partial ones included, share the
+# CPUs left after one per build equally as parallel workers, capped by
 # --index-max-workers-per-build and the target's max_parallel_workers. Index
 # size plays no part: it includes bloat, which a rebuild does not have. The
 # builds with workers are queued first. Each build sets

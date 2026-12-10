@@ -74,8 +74,8 @@ builds() {
 
 atleast1() { [ "$1" -gt 0 ] && echo yes || echo no; }
 
-echo "== 64MB, budget 10, cap 2"
-clone --maintenance-work-mem 64MB --index-cpus 10 --index-max-workers-per-build 2
+echo "== 64MB, budget 11, cap 2"
+clone --maintenance-work-mem 64MB --index-cpus 11 --index-max-workers-per-build 2
 echo "builds with 2 workers: $(builds 2), with 1: $(builds 1)"
 echo "set 192 MB: $(mwm '196608 kB'), set 128 MB: $(mwm '131072 kB')"
 echo "set 64 MB: $(atleast1 "$(mwm '65536 kB')"), set 1 GB: $(mwm '1048576 kB')"
